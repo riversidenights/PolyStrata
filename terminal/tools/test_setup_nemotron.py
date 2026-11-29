@@ -1,5 +1,5 @@
-"""Tests for setup.py's Nemotron 3.5 Bolt 74B-A9B (docs/NEMOTRON.md): NVIDIA's one pinned 2-bit file, the whole model on
-the card, NVIDIA only, and the install by GLM's steps with no draft model and no image encoder.  Mocked like
+"""Tests for setup.py's Nemotron 3.5 Bolt 74B-A9B (docs/models/nemotron.md): NVIDIA's one pinned 2-bit file, its
+estimates, NVIDIA only, and the install by GLM's steps with no draft model and no image encoder.  Mocked like
 tools/test_setup_glm.py, whose harness this uses.
 
     python -m unittest tools.test_setup_nemotron
@@ -33,13 +33,13 @@ class Pins(unittest.TestCase):
         self.assertAlmostEqual(n / 1e9, FAM["models"][SIZE]["download_gb"], delta=0.05)
         self.assertEqual(setup.POLY_GGUF_ARCHS["nemotron"], ("nemotron_h_moe",))
 
-    def test_every_expert_is_on_the_card(self):
+    def test_the_estimates(self):
         d = FAM["models"][SIZE]
-        # the engine keeps them all in VRAM: none is left for the RAM, whatever the card
-        for vram in (8.0, 24.0, 32.0):
-            self.assertEqual(setup.poly_held_gb(d, vram), d["arena_gb"])
-            self.assertEqual(setup.poly_ram_need(d, vram), setup.POLY_RAM_BESIDE_GB)
-        self.assertLess(d["vram_beside_gb"], 24 * 1000 ** 3 / 1024 ** 3)   # a 24 GB card's GiB
+        # a 24 GB card (23.99 GiB) holds every expert; a 12 GB one about a third, the rest in RAM
+        self.assertEqual(setup.poly_held_gb(d, 24564 / 1024), d["arena_gb"])
+        self.assertLess(setup.poly_held_gb(d, 12.0), d["arena_gb"] / 2)
+        self.assertEqual(d["ram_gb"], round(setup.poly_ram_need(d, 12.0)))
+        self.assertIn(f"~{d['ram_gb']} GB of RAM beside a 12 GB card", FAM["about"])
         self.assertIn("not measured", d["memory_basis"])
         self.assertIs(FAM.get("untested"), True)
         self.assertIn("not run yet", FAM["about"])
@@ -49,11 +49,10 @@ class Main(unittest.TestCase):
     setUp, tearDown, main = glm_tests.Main.setUp, glm_tests.Main.tearDown, glm_tests.Main.main
 
     def test_install(self):
-        code, out, cfg = self.main(family="nemotron", model=SIZE, ram=32.0, vram=24564 / 1024)
+        code, out, cfg = self.main(family="nemotron", model=SIZE, ram=32.0, vram=12282 / 1024)
         self.assertEqual(code, 0, out)
         self.assertIn("NOT RUN YET", out)
-        self.assertIn("The whole model goes onto the card", out)
-        self.assertNotIn("stay in RAM", out)
+        self.assertIn("the rest stay in RAM", out)
         self.assertEqual(self.downloads, [FAM["hf"] + FILE])
         self.assertEqual(self.verified, [(FILE, *FAM["sha256"][FILE])])
         tag = "nemotron-bolt-" + SIZE
@@ -65,10 +64,12 @@ class Main(unittest.TestCase):
         self.assertEqual(cfg["model_name"], f"nemotron-3.5-bolt-74b-a9b-{SIZE.lower()}")
         self.assertNotIn("vision", cfg)
 
-    def test_a_small_card_is_asked(self):
-        code, out, _ = self.main(family="nemotron", model=SIZE, ram=32.0, vram=16.0, answers={})
-        self.assertNotEqual(code, 0, out)
-        self.assertTrue(any("NOT RUN YET" in q or "Go on" in q for q in self.asked), self.asked)
+    def test_little_ram_is_said(self):
+        # named with --model and --yes: said plainly, then taken as the owner's choice (confirm_risk())
+        code, out, _ = self.main(family="nemotron", model=SIZE, ram=12.0, vram=12282 / 1024)
+        self.assertEqual(code, 0, out)
+        self.assertIn("wants about 22 GB on this card", out)
+        self.assertIn("going on with 12 GB of RAM", out)
 
     def test_the_amd_menu_does_not_list_it(self):
         self.assertNotIn("nemotron", setup.menu_families(True))

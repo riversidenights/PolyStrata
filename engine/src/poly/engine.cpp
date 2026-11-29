@@ -3717,6 +3717,7 @@ void Engine::load(const Options& o) {
     if (block_guess_) std::fprintf(stderr, "strata-poly: STRATA_BLOCK_GUESS: the model guesses its own blocks\n");
     alloc();
     if (!opt_.profile.empty()) read_profile(opt_.profile, (int) layers_.size(), n_expert_, prior_);
+    own_experts();
     fill_expert_cache();
 #if !defined(STRATA_GPU_METAL)
     fill_expert_card();

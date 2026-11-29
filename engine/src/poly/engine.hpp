@@ -485,6 +485,10 @@ protected:
     /// through twice: begin_pass() is called before each.
     virtual void load_layer(int il) = 0;
     virtual void begin_pass() {}
+    /// After alloc() and the expert profile (prior_), before the expert cache is filled: an architecture that keeps its
+    /// routed experts itself (Layer::moe false for its MoE layers: nemotronh.cpp) puts them in VRAM here, with what
+    /// VRAM the caches and the scratch have left.  The engine's own does nothing.
+    virtual void own_experts() {}
     /// Throws when the draft block is not one the architecture runs.
     virtual void check_draft_block() {}
     /// The weights of what guesses ahead, to VRAM.  The engine's own: the draft block's parts beside its layer.

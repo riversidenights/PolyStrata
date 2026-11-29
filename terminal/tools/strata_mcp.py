@@ -208,11 +208,11 @@ FALLBACK_FAMILIES = {
                            "Q3_K_M": {"about": "3-bit: the least RAM that still reads well",
                                       "download_gb": 37.5, "ram_gb": 42, "arena_gb": 35.8}}},
     "nemotron": {"title": "Nemotron 3.5 Bolt 74B-A9B",
-                 "about": 'on the strata-poly engine: one NVIDIA card with 24 GB of VRAM or more, Linux; a 22 GB 2-bit file'
-                          ' that must fit on the card whole; not run yet, no images',
+                 "about": 'on the strata-poly engine: one NVIDIA card, Linux; a 22 GB 2-bit file, ~22 GB of RAM beside '
+                          'a 12 GB card, all of it on a 24 GB one; not run yet, no images',
                  "tag": "nemotron-bolt-", "engine": "poly", "vision": False, "experimental": True,
-                 "models": {"IQ2_XXS": {"about": "NVIDIA's 2-bit file (quantization-aware): every expert on the card",
-                                        "download_gb": 22.0, "ram_gb": 8, "arena_gb": 17.0}}},
+                 "models": {"IQ2_XXS": {"about": "NVIDIA's 2-bit file (quantization-aware)",
+                                        "download_gb": 22.0, "ram_gb": 22, "arena_gb": 17.05}}},
     "groot": {"title": "Groot 19B-A3B 261023",
               "about": "experimental qwen35moe on strata-poly; 3 sizes, 12.5 to 20.2 GB; "
                        "Q4_K_M text measured on an 8 GB RTX 5060",
@@ -2303,7 +2303,7 @@ def tool_defs(models: dict, families: dict, contexts: list) -> list:
                         "Swift 1.5, coder = the Coder, unsloth = Unsloth's ~4-bit, glm = GLM 5.3 Flash, another "
                         "model with its own engine, deepseek = DeepSeek V4 Flash on that engine, lfm25 = LFM2.5-24B-A2B, "
                         "flint = Flint 40B-A2.5B, kolibri = Kolibri 1, nemotron = Nemotron 3.5 Bolt 74B-A9B (not run "
-                        "yet; the whole 22 GB model on one NVIDIA card of 24 GB or more), qwen36 = Qwen3.6-35B-A3B, "
+                        "yet; one NVIDIA card, a 22 GB download), qwen36 = Qwen3.6-35B-A3B, "
                         "groot = Groot 19B-A3B (experimental; Q4_K_M text measured on an 8 GB RTX 5060), ornith = Ornith 1.5, "
                         "gemma4 = Gemma 4 26B-A4B and tiel = Tiel "
                         "Coder 35B-A3B, 11-25 GB models on that engine), with "
@@ -2340,8 +2340,8 @@ def tool_defs(models: dict, families: dict, contexts: list) -> list:
                                        "GB download, no images), lfm25 = LFM2.5-24B-A2B, flint = Flint 40B-A2.5B, "
                                        "kolibri = Kolibri 1 (Linux or Windows, one NVIDIA card, ~52 GB of RAM "
                                        "beside an 8 GB card, a 48 GB download, no images), nemotron = "
-                                       "Nemotron 3.5 Bolt 74B-A9B (not run yet: Linux, one NVIDIA card of 24 GB "
-                                       "or more holds the whole 22 GB model, no images), qwen36 = "
+                                       "Nemotron 3.5 Bolt 74B-A9B (not run yet: Linux, one NVIDIA card, ~22 GB of "
+                                       "RAM beside a 12 GB card, a 22 GB download, no images), qwen36 = "
                                        "Qwen3.6-35B-A3B, groot = Groot 19B-A3B (experimental; Q4_K_M text measured "
                                        "on an 8 GB RTX 5060), "
                                        "ornith = Ornith 1.5, gemma4 = Gemma 4 26B-A4B, tiel = "

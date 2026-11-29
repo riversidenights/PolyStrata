@@ -1095,23 +1095,24 @@ FAMILIES = {
                            (37523996640, "b797de9cebb5f8b6e12e32a57c76776c83c2c077e6804fa4835aa6ab5e9e79da")}},
     # Nemotron 3.5 Bolt 74B-A9B (llama.cpp's nemotron_h_moe) on strata-poly: NVIDIA's own 2-bit file, the size NVIDIA
     # advertises (experts in IQ2_XXS, the Mamba-2 projections in NVFP4, the rest Q8_0).  Its MoE layers each have their
-    # own number and width of experts, which the engine's expert cache does not take, so nemotronh.cpp keeps every
-    # expert on the card: the whole model must fit in VRAM ("all_in_vram").  NOT RUN YET: the engine code was written
-    # without a card, and "vram_beside_gb" is an estimate from the file's tensor sizes (19.98 GiB of weights on the card,
-    # the 0.53 GiB token table stays in the file) plus the Mamba state, one window snapshot, a 32K context and scratch.
-    # "row_bytes": 8 attention layers, 2 key heads of 128, keys and values in fp16.  The picture reader (mmproj) and
-    # the LiLiCorr drafter are not read.
+    # own number and width of experts, which the engine's expert cache does not take, so nemotronh.cpp keeps its experts
+    # itself: as many as fit on the card, the most used first by the expert profile, the others in RAM (computed on the
+    # CPU a few tokens at a time, copied through a staging buffer for a prompt).  NOT RUN YET: the engine code was written
+    # without a card.  "arena_gb" is the routed experts' bytes from the file's tensor table (15.88 GiB); "vram_beside_gb"
+    # is an estimate, not a measurement: 4.09 GiB of other weights on the card (the 0.53 GiB token table stays in the
+    # file), the Mamba state and one window snapshot (0.34), a 32K context (0.27), scratch (about 0.8), and the engine's
+    # 1 GiB reserve and 0.5 GiB staging buffer.  "row_bytes": 8 attention layers, 2 key heads of 128, fp16 keys and
+    # values.  The picture reader (mmproj) and the LiLiCorr drafter are not read.
     "nemotron": {"title": "Nemotron 3.5 Bolt 74B-A9B", "by": "NVIDIA",
-                 "about": "on the strata-poly engine: one NVIDIA card with 24 GB of VRAM or more, Linux; a 22 GB "
-                          "2-bit file that must fit on the card whole; not run yet, no images",
+                 "about": "on the strata-poly engine: one NVIDIA card, Linux; a 22 GB 2-bit file, ~22 GB of RAM beside "
+                          "a 12 GB card, all of it on a 24 GB one; not run yet, no images",
                  "hf": hf("nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF"),
                  "file": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf", "shards": 1,
                  "tag": "nemotron-bolt-", "name": "nemotron-3.5-bolt-74b-a9b", "engine": "poly", "vision": False,
-                 "experimental": True, "untested": True, "all_in_vram": True, "nvidia_only": True, "one_card": True,
+                 "experimental": True, "untested": True, "nvidia_only": True, "one_card": True,
                  "row_bytes": 8192,
-                 "models": {"IQ2_XXS": {"about": "NVIDIA's 2-bit file (quantization-aware): every expert on the card",
-                                        "download_gb": 22.0, "ram_gb": 8, "arena_gb": 17.0, "vram_beside_gb": 21.6,
-                                        "all_in_vram": True,
+                 "models": {"IQ2_XXS": {"about": "NVIDIA's 2-bit file (quantization-aware)",
+                                        "download_gb": 22.0, "ram_gb": 22, "arena_gb": 17.05, "vram_beside_gb": 6.9,
                                         "memory_basis": "estimated from the file's sizes at a 32K context, not "
                                                         "measured"}},
                  "sha256": {"NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf":
@@ -10179,10 +10180,7 @@ def poly_beside_gb(d) -> float:
 
 
 def poly_held_gb(d, vram_gb) -> float:
-    """About the GB of a size's experts a card with this much VRAM (GiB) holds at a 32K context.  A size whose engine
-    keeps every expert on the card ("all_in_vram": its "vram_beside_gb" counts them) holds them all or does not load."""
-    if d.get("all_in_vram"):
-        return d["arena_gb"]
+    """About the GB of a size's experts a card with this much VRAM (GiB) holds at a 32K context."""
     return min(d["arena_gb"], max(0.0, vram_gb - poly_beside_gb(d)) * 1.073741824)
 
 
@@ -10771,58 +10769,6 @@ def poly_kv_whole(cfg: dict, cfg_path: Path | None = None) -> None:
         write_config(cfg_path, cfg)
 
 
-def poly_whole_card(a, fam, family, model, d, room, ram) -> None:
-    """poly_setup()'s word for a family that keeps every expert on the card ("all_in_vram"): the card must hold the whole
-    model, and the RAM only what the engine needs beside it."""
-    title, need = fam["title"], poly_beside_gb(d)
-    basis = d.get("memory_basis", "measured on a 32 GB card at a 32K context")
-    say()
-    say(f"  {model}: {d['about']}; download {d['download_gb']:.0f} GB. The whole model goes onto the card: about "
-        f"{need} GB of VRAM ({basis}).")
-    if room < need:
-        confirm_risk(f"{title} keeps every weight and expert in VRAM, about {need} GB ({basis}); this card has "
-                     f"{room:.0f} GB, so it would not load", bool(a.model), a.yes,
-                     f"{title} needs about {need} GB of VRAM", f"--family {family} --model {model} --yes installs it "
-                     "anyway")
-        warn(f"going on with {room:.0f} GB of VRAM, as you chose")
-    if ram < d["ram_gb"] - 4:
-        warn(f"RAM: {ram:.0f} GB. {title} wants about {d['ram_gb']} GB beside the card (the file is read once at load)")
-
-
-def poly_size_fit(a, fam, family, model, d, room, vram, ram, multi, vision, gpu, beside, held, need_ram) -> None:
-    """poly_setup()'s word on how a size fits this PC: how many of its experts the card holds, and whether the VRAM
-    and the RAM are enough (a question where they are not)."""
-    title = fam["title"]
-    say()
-    say(f"  {model}: {d['about']}; download {d['download_gb']:.0f} GB. The file is read in place: about {held:.0f} of")
-    say(f"  its {d['arena_gb']:.0f} GB of experts fit {'these cards' if multi else 'this card'}, the rest stay in RAM "
-        "(the OS file cache).")
-    if room < beside + 2:
-        enc = vision == "gpu"                          # the encoder's share may be what does not fit
-        basis = d.get("memory_basis", "measured on a 32 GB card at a 32K context")
-        confirm_risk(f"{title} takes about {beside} GB of VRAM before any expert ({basis})" +
-                     (f" and its image encoder {fam['vision_vram_gb']} GB" if enc else "") +
-                     f"; {gpu_name(gpu)} has less than it takes to start", bool(a.model), a.yes,
-                     f"{title} needs more VRAM than {vram:.0f} GB",
-                     ("--vision cpu keeps the image encoder off the card; " if enc else "") +
-                     f"--family {family} --model {model} --yes installs it anyway")
-        warn(f"going on with {vram:.0f} GB of VRAM, as you chose")
-    elif vram < 30:
-        ran = fam.get("ran_on_gb", 32)                 # a card of 8 GB reports 8,188 MiB
-        warn((f"{title} has run on no card under {ran} GB. " if round(vram) < ran else "") +
-             f"On {vram:.0f} GB about {100 * held / d['arena_gb']:.0f}% of {title}'s experts fit in VRAM "
-             f"({100 * poly_held_gb(d, 31.84) / d['arena_gb']:.0f}% on a 32 GB card): more of every answer is "
-             "computed on the CPU, so it is slower")
-    if ram < need_ram - 4:
-        confirm_risk(f"RAM: {ram:.0f} GB. {title} wants about {need_ram:.0f} GB on this card by setup's estimate: the "
-                     f"{d['arena_gb'] - held:.0f} GB of experts the GPU does not hold are read through the OS file "
-                     "cache. With less RAM they come from the SSD while it answers: expect it to be much slower (not "
-                     "measured)", bool(a.model), a.yes,
-                     f"{title} wants about {need_ram:.0f} GB of RAM; this PC has {ram:.0f}",
-                     f"--family {family} --model {model} --yes installs it anyway")
-        warn(f"going on with {ram:.0f} GB of RAM, as you chose")
-
-
 def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, adopted) -> int:
     """Steps 2 to 7 for a model of strata-poly (docs/GLM.md, docs/BACKENDS.md): its questions, the Python
     packages, the engine (ready-made or compiled here), the model file, its tokenizer and expert profile, the run
@@ -10912,11 +10858,34 @@ def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, 
     room = max(0.0, vram - (fam["vision_vram_gb"] if vision == "gpu" else 0))   # the VRAM left for the model
     beside = poly_beside_gb(d)
     held, need_ram = poly_held_gb(d, room), poly_ram_need(d, room)
-    if fam.get("all_in_vram"):   # every expert on the card (Nemotron 3.5 Bolt): no expert stays in RAM
-        poly_whole_card(a, fam, family, model, d, room, ram)
-        held, need_ram = d["arena_gb"], d["ram_gb"]
-    else:
-        poly_size_fit(a, fam, family, model, d, room, vram, ram, multi, vision, gpu, beside, held, need_ram)
+    say()
+    say(f"  {model}: {d['about']}; download {d['download_gb']:.0f} GB. The file is read in place: about {held:.0f} of")
+    say(f"  its {d['arena_gb']:.0f} GB of experts fit {'these cards' if multi else 'this card'}, the rest stay in RAM "
+        "(the OS file cache).")
+    if room < beside + 2:
+        enc = vision == "gpu"                          # the encoder's share may be what does not fit
+        basis = d.get("memory_basis", "measured on a 32 GB card at a 32K context")
+        confirm_risk(f"{title} takes about {beside} GB of VRAM before any expert ({basis})" +
+                     (f" and its image encoder {fam['vision_vram_gb']} GB" if enc else "") +
+                     f"; {gpu_name(gpu)} has less than it takes to start", bool(a.model), a.yes,
+                     f"{title} needs more VRAM than {vram:.0f} GB",
+                     ("--vision cpu keeps the image encoder off the card; " if enc else "") +
+                     f"--family {family} --model {model} --yes installs it anyway")
+        warn(f"going on with {vram:.0f} GB of VRAM, as you chose")
+    elif vram < 30:
+        ran = fam.get("ran_on_gb", 32)                 # a card of 8 GB reports 8,188 MiB
+        warn((f"{title} has run on no card under {ran} GB. " if round(vram) < ran else "") +
+             f"On {vram:.0f} GB about {100 * held / d['arena_gb']:.0f}% of {title}'s experts fit in VRAM "
+             f"({100 * poly_held_gb(d, 31.84) / d['arena_gb']:.0f}% on a 32 GB card): more of every answer is "
+             "computed on the CPU, so it is slower")
+    if ram < need_ram - 4:
+        confirm_risk(f"RAM: {ram:.0f} GB. {title} wants about {need_ram:.0f} GB on this card by setup's estimate: the "
+                     f"{d['arena_gb'] - held:.0f} GB of experts the GPU does not hold are read through the OS file "
+                     "cache. With less RAM they come from the SSD while it answers: expect it to be much slower (not "
+                     "measured)", bool(a.model), a.yes,
+                     f"{title} wants about {need_ram:.0f} GB of RAM; this PC has {ram:.0f}",
+                     f"--family {family} --model {model} --yes installs it anyway")
+        warn(f"going on with {ram:.0f} GB of RAM, as you chose")
     ok(f"size: {model}")
     tag = fam["tag"] + custom_gguf_tag(_sg, model)
 
