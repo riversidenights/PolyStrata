@@ -216,8 +216,9 @@ Size2 inkling_content(int w, int h, const VitGeometry& g, int max_px) {
 
 Size2 prepared_size(int w, int h, const VitGeometry& g, int min_tokens, int max_tokens) {
     const int patch_area = g.patch * g.patch * g.merge * g.merge;
-    const int min_px = (min_tokens > 0 ? min_tokens : g.min_tokens) * patch_area;
-    const int max_px = (max_tokens > 0 ? max_tokens : g.max_tokens) * patch_area;
+    // nemotron_omni: the file's own pixel limits, which need not be whole tokens; a --min-tokens / --max-tokens replaces one
+    const int min_px = min_tokens > 0 ? min_tokens * patch_area : g.omni() ? g.min_px : g.min_tokens * patch_area;
+    const int max_px = max_tokens > 0 ? max_tokens * patch_area : g.omni() ? g.max_px : g.max_tokens * patch_area;
     if (g.inkling()) {
         if (w <= 0 || h <= 0) return {0, 0};
         const Size2 c = inkling_content(w, h, g, max_px);
@@ -349,7 +350,8 @@ bool prepare_image(const ImageU8& src, const VitGeometry& g, int min_tokens, int
         return true;
     }
     ImageU8 r;
-    resize_pad_ceil(src, r, t);
+    if (g.omni()) resize_bicubic(src, r, t.w, t.h);   // mtmd's PAD_NONE: stretched to the target, nothing padded
+    else resize_pad_ceil(src, r, t);
     normalise(r, g, out);
     if (resized) *resized = std::move(r);
     return true;

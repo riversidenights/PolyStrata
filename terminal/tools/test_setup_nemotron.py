@@ -62,7 +62,7 @@ class Main(unittest.TestCase):
         self.assertNotIn("--draft-model", args)
         self.assertNotIn("--prompt-batch", args)   # the engine's 1,024: no larger batch was measured beside it
         self.assertEqual(cfg["model_name"], f"nemotron-3.5-bolt-74b-a9b-{SIZE.lower()}")
-        self.assertNotIn("vision", cfg)
+        self.assertNotIn("vision", cfg)   # --yes alone: no pictures unless asked
 
     def test_little_ram_is_said(self):
         # named with --model and --yes: said plainly, then taken as the owner's choice (confirm_risk())
@@ -70,6 +70,22 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("wants about 22 GB on this card", out)
         self.assertIn("going on with 12 GB of RAM", out)
+
+    def test_pictures_on_the_cpu(self):
+        mmproj = FAM["mmproj"]
+        for asked in ("yes", "gpu"):   # its tower has no GPU reader: --vision gpu is taken as cpu, and said
+            with self.subTest(asked):
+                self.downloads, self.runs, self.verified = [], [], []
+                code, out, cfg = self.main(["--vision", asked], family="nemotron", model=SIZE, ram=32.0,
+                                           vram=24564 / 1024)
+                self.assertEqual(code, 0, out)
+                self.assertIn("images: on (encoder on the CPU)", out)
+                self.assertEqual(cfg["vision"]["device"] if "device" in cfg["vision"] else "cpu", "cpu", cfg["vision"])
+                if asked == "yes":   # (the second run finds the first one's files)
+                    self.assertIn(FAM["mmproj_hf"] + mmproj, self.downloads)
+                    self.assertIn((mmproj, *FAM["sha256"][mmproj]), self.verified)
+                else:
+                    self.assertIn("runs on the CPU only", out)
 
     def test_the_amd_menu_does_not_list_it(self):
         self.assertNotIn("nemotron", setup.menu_families(True))

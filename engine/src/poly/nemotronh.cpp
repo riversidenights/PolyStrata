@@ -110,7 +110,6 @@ void NemotronH::load_geometry() {
     clamp_exp_.assign((size_t) n_layer_ + 1, INFINITY);
     clamp_shexp_ = clamp_exp_;
 
-    need(!sees(), "pictures");   // text only: the vision tower (mmproj) is not read
     if (opt_.kv_format != KvFmt::kFp16) throw std::runtime_error("nemotron_h_moe keeps its attention caches in fp16 only");
     // A guess needs a copy of every Mamba layer's state (168 MiB for Bolt): with no draft block a window rarely
     // has guesses, so two tokens (one copy) unless --window asks for more.

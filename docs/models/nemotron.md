@@ -23,8 +23,11 @@ Not measured.
 | **Disk** | 22 GB for the model file. |
 | **System** | Linux and a current NVIDIA driver. It has not been tried on Windows, and AMD cards are not supported for it yet. |
 
-It reads text only: the picture reader NVIDIA ships beside it is not used. It has no draft model here, so it writes
-one token at a time. Its license is NVIDIA's OpenMDW-1.1.
+It reads pictures with NVIDIA's picture reader, a 1.7 GB file setup downloads when you say yes to images. The
+reader runs on the CPU: there is no GPU version of it yet. On the 4 CPU cores of the test machine a 640 x 480 picture
+took 6.5 seconds (llama.cpp's reader took 9.8 there). Bigger pictures take longer. Its license is NVIDIA's OpenMDW-1.1.
+
+It has no draft model here, so it writes one token at a time.
 
 ## Install it
 
@@ -73,6 +76,10 @@ Checked:
 - PolyStrata's tokenizer gives the same tokens as NVIDIA's `tokenizer.json`, run through Hugging Face's
   `tokenizers`, on 309 test texts. It uses the split rule from that file. llama.cpp's mapping for the same name
   differed on 4 of the 309.
+- The picture reader gives the same rows as llama.cpp's (version 84250b8, on the CPU) for three pictures: a photo of
+  640 x 488, the same photo made small (300 x 200, which the reader enlarges) and tall (420 x 1100). The rows are 280
+  to 442 per picture, and the closest match of any row is a cosine of 0.9993. That was without the model: the
+  rows reaching the model, and the answers about a picture, are not checked.
 - The server reads the model's tool calls in the `<tool_call><function=NAME><parameter=P>` form its template uses.
 
 Not checked:

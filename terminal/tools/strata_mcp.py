@@ -209,8 +209,8 @@ FALLBACK_FAMILIES = {
                                       "download_gb": 37.5, "ram_gb": 42, "arena_gb": 35.8}}},
     "nemotron": {"title": "Nemotron 3.5 Bolt 74B-A9B",
                  "about": 'on the strata-poly engine: one NVIDIA card, Linux; a 22 GB 2-bit file, ~22 GB of RAM beside '
-                          'a 12 GB card, all of it on a 24 GB one; not run yet, no images',
-                 "tag": "nemotron-bolt-", "engine": "poly", "vision": False, "experimental": True,
+                          'a 12 GB card, all of it on a 24 GB one; reads pictures (on the CPU); not run yet',
+                 "tag": "nemotron-bolt-", "engine": "poly", "vision": True, "experimental": True,
                  "models": {"IQ2_XXS": {"about": "NVIDIA's 2-bit file (quantization-aware)",
                                         "download_gb": 22.0, "ram_gb": 22, "arena_gb": 17.05}}},
     "groot": {"title": "Groot 19B-A3B 261023",
@@ -2341,7 +2341,7 @@ def tool_defs(models: dict, families: dict, contexts: list) -> list:
                                        "kolibri = Kolibri 1 (Linux or Windows, one NVIDIA card, ~52 GB of RAM "
                                        "beside an 8 GB card, a 48 GB download, no images), nemotron = "
                                        "Nemotron 3.5 Bolt 74B-A9B (not run yet: Linux, one NVIDIA card, ~22 GB of "
-                                       "RAM beside a 12 GB card, a 22 GB download, no images), qwen36 = "
+                                       "RAM beside a 12 GB card, a 22 GB download, pictures on the CPU), qwen36 = "
                                        "Qwen3.6-35B-A3B, groot = Groot 19B-A3B (experimental; Q4_K_M text measured "
                                        "on an 8 GB RTX 5060), "
                                        "ornith = Ornith 1.5, gemma4 = Gemma 4 26B-A4B, tiel = "

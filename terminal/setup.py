@@ -1102,21 +1102,28 @@ FAMILIES = {
     # is an estimate, not a measurement: 4.09 GiB of other weights on the card (the 0.53 GiB token table stays in the
     # file), the Mamba state and one window snapshot (0.34), a 32K context (0.27), scratch (about 0.8), and the engine's
     # 1 GiB reserve and 0.5 GiB staging buffer.  "row_bytes": 8 attention layers, 2 key heads of 128, fp16 keys and
-    # values.  The picture reader (mmproj) and the LiLiCorr drafter are not read.
+    # values.  The LiLiCorr drafter is not read.
     "nemotron": {"title": "Nemotron 3.5 Bolt 74B-A9B", "by": "NVIDIA",
                  "about": "on the strata-poly engine: one NVIDIA card, Linux; a 22 GB 2-bit file, ~22 GB of RAM beside "
-                          "a 12 GB card, all of it on a 24 GB one; not run yet, no images",
+                          "a 12 GB card, all of it on a 24 GB one; reads pictures (on the CPU); not run yet",
                  "hf": hf("nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF"),
                  "file": "NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf", "shards": 1,
-                 "tag": "nemotron-bolt-", "name": "nemotron-3.5-bolt-74b-a9b", "engine": "poly", "vision": False,
+                 "tag": "nemotron-bolt-", "name": "nemotron-3.5-bolt-74b-a9b", "engine": "poly", "vision": True,
                  "experimental": True, "untested": True, "nvidia_only": True, "one_card": True,
                  "row_bytes": 8192,
+                 # the picture reader: NVIDIA's C-RADIO tower (clip.projector_type nemotron_omni) on strata-vision's CPU tower
+                 # (tools/vision/own/vit_cpu.cpp); its rows matched llama.cpp 84250b8's mtmd on three pictures (cosine at least 0.9993)
+                 "mmproj_hf": hf("nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF"),
+                 "mmproj": "mmproj-NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf", "vision_gb": 1.7, "vision_vram_gb": 0,
+                 "vision_cpu_only": True,
                  "models": {"IQ2_XXS": {"about": "NVIDIA's 2-bit file (quantization-aware)",
                                         "download_gb": 22.0, "ram_gb": 22, "arena_gb": 17.05, "vram_beside_gb": 6.9,
                                         "memory_basis": "estimated from the file's sizes at a 32K context, not "
                                                         "measured"}},
                  "sha256": {"NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf":
-                            (22018326528, "91d63363e782c8a3d5f4be42816eba8e0d42dd2530bd07a7d0d2dc440599af75")}},
+                            (22018326528, "91d63363e782c8a3d5f4be42816eba8e0d42dd2530bd07a7d0d2dc440599af75"),
+                            "mmproj-NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB.gguf":
+                            (1733692736, "0ee891eadc7bf0cae6289b249c74eb1ef420534351f6ef8b64d49f0ca6a926b0")}},
     "groot": {"title": "Groot 19B-A3B 261023", "by": "GrootTeam; quantized by bartowski",
               "about": "experimental qwen35moe on strata-poly; 3 sizes, 12.5 to 20.2 GB; "
                        "Q4_K_M text measured on an 8 GB RTX 5060",
@@ -10841,9 +10848,14 @@ def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, 
     # images: the encoder on the GPU takes VRAM the experts would have, so a small card gets it on the CPU
     vision = "none"
     if sees:
-        auto = "gpu" if vram >= POLY_VISION_GPU_GB else "cpu"
+        # a tower the GPU reader does not take ("vision_cpu_only": its family's tower is in vit_cpu.cpp alone) runs on the CPU
+        cpu_only = bool(fam.get("vision_cpu_only"))
+        auto = "gpu" if vram >= POLY_VISION_GPU_GB and not cpu_only else "cpu"
         if a.vision:
             vision = {"yes": auto, "no": "none"}.get(a.vision, a.vision)
+            if cpu_only and vision == "gpu":
+                warn(f"{title}'s image encoder runs on the CPU only (its tower has no GPU reader yet): --vision cpu")
+                vision = "cpu"
         else:
             say()
             say(f"  Images: the model can also read pictures (screenshots, photos, scanned pages). This adds a "
@@ -10851,6 +10863,8 @@ def poly_setup(a, family, gpu, hip, cuda_tk, multi, ram, data, elsewhere, port, 
             say("  download and a compile of the image encoder, which " +
                 (f"keeps ~{fam['vision_vram_gb']} GB of VRAM (--vision cpu: none, a few seconds a picture)."
                  if auto == "gpu" else
+                 "runs on the CPU (its tower has no GPU reader yet; seconds to tens of seconds a picture)."
+                 if cpu_only else
                  f"runs on the CPU on this card (a few seconds a picture; --vision gpu: ~{fam['vision_vram_gb']} "
                  "GB of VRAM)."))
             vision = auto if ask("Do you want images?", ["y", "n"], "n", a.yes) == "y" else "none"

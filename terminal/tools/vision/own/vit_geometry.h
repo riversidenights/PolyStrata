@@ -7,7 +7,9 @@
 // rotary, post-norms, a gated FFN, x/y position tables, an average pool and a projection) and MiniCPM-V 4.7's ("minicpmv4_7": a SigLIP
 // tower with a bucketed position table, a 2x2 window attention and downsample after one layer, then a 2x2 merger; a picture is cut into
 // tiles, see image_prep.h) and Inkling 2 Mini's ("inkling2v": a ViT with a CLS token, a learned position table resized to the picture, a 2D
-// rotary, a norm before the first layer, layer scales and an erf-GELU MLP, then a 2x2 merge and a two-layer MLP; llama.cpp's mtmd_graph_inkling2v).
+// rotary, a norm before the first layer, layer scales and an erf-GELU MLP, then a 2x2 merge and a two-layer MLP; llama.cpp's mtmd_graph_inkling2v)
+// and NVIDIA's Nemotron Omni / Nemotron 3.5 Bolt's C-RADIO tower ("nemotron_omni": a plain ViT with register rows in front and a learned position
+// table resized to the picture, no rotary, an erf-GELU MLP, then a 2x2 merge, an RMS norm and a squared-ReLU MLP; llama.cpp's mtmd_graph_nemotron_omni).
 // A tower of these families with other numbers is a new file, not new code.
 #pragma once
 
@@ -60,8 +62,12 @@ struct VitGeometry {
     bool post_ln = false;             // inkling2v: a v.post_ln norm after the last layer (the file of 11-22 has none)
     bool mm_bias = false;             // inkling2v: biases on mm.1 and mm.2 (the file of 11-22 has none)
 
+    int registers = 0;                // nemotron_omni: the rows of v.class_embd put before the patches, dropped after the last layer
+    int min_px = 0, max_px = 0;       // nemotron_omni: the picture's pixel limits (clip.vision.image_min_pixels / image_max_pixels)
+
     bool minicpmv() const { return projector == "minicpmv4_7"; }
     bool inkling() const { return projector == "inkling2v"; }
+    bool omni() const { return projector == "nemotron_omni"; }
     // tokens a patch grid gives: (w / merge) * (h / merge) for a w x h patch grid
     int align() const { return patch * merge; }   // image sides are multiples of this
 };

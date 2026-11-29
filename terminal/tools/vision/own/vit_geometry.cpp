@@ -185,6 +185,63 @@ bool inkling2v_from_gguf(const Gguf& gg, VitGeometry& g, std::string& err) {
     return true;
 }
 
+// NVIDIA's C-RADIO tower of Nemotron Omni and Nemotron 3.5 Bolt (llama.cpp's mtmd_graph_nemotron_omni at 84250b8 and its hparams): the 3-channel
+// patch embedding without a bias (v.patch_embd.weight.1, six channels, is the video path's two frames, not read here), the position table of side
+// pos_grid resized bilinearly to the picture's patch grid and added, the register rows of v.class_embd in front (no position of their own), then
+// LayerNorm layers with q / k / v / o biases, no rotary and an erf-GELU MLP (FFN_GELU_ERF), no norm before or after them; the registers dropped,
+// every 2x2 patches merged into one row, an RMS norm (eps 1e-5) with mm.model.mlp.0, then mm.model.mlp.1, the squared ReLU and mm.model.mlp.3,
+// none with a bias.  A picture is resized to the smart_resize size within the file's pixel limits, with no padding (image_prep.h).
+bool nemotron_omni_from_gguf(const Gguf& gg, VitGeometry& g, std::string& err) {
+    g.norm = NormKind::LayerNorm;
+    g.act = ActKind::GeluErf;
+    g.fused_qkv = false;
+    g.gated_ffn = false;
+    g.patch_taps = 1;
+    uint32_t u = 0;
+    if (!gg.get_u32("clip.vision.projector.scale_factor", u) || u < 1 || u > 16) { err = "the nemotron_omni tower has no projector.scale_factor"; return false; }
+    g.merge = (int) u;
+    if (!gg.get_u32("clip.vision.image_min_pixels", u) || u == 0) { err = "the nemotron_omni tower has no image_min_pixels"; return false; }
+    g.min_px = (int) u;
+    if (!gg.get_u32("clip.vision.image_max_pixels", u) || u < (uint32_t) g.min_px) { err = "the nemotron_omni tower has no usable image_max_pixels"; return false; }
+    g.max_px = (int) u;
+    const int cell = g.align() * g.align();
+    g.min_tokens = std::max(1, g.min_px / cell);
+    g.max_tokens = std::max(g.min_tokens, g.max_px / cell);
+    const int64_t W = g.width, F = g.ffn;
+    if (!shape_is(gg, "v.patch_embd.weight", {g.patch, g.patch, 3, W}, err)) return false;
+    if (gg.tensor("v.patch_embd.bias")) { err = "a nemotron_omni patch embedding with a bias, which this tower does not read"; return false; }
+    const GgufTensorInfo* pos = gg.tensor("v.position_embd.weight");
+    if (!pos || pos->ne.size() != 2 || pos->ne[0] != W) { err = "the vision projector's position table is missing or not [width, rows]"; return false; }
+    g.pos_grid = (int) std::lround(std::sqrt((double) pos->ne[1]));
+    if ((int64_t) g.pos_grid * g.pos_grid != pos->ne[1]) { err = "the position table's rows are not a square grid"; return false; }
+    const GgufTensorInfo* cls = gg.tensor("v.class_embd");
+    if (!cls || cls->ne.size() != 2 || cls->ne[0] != W || cls->ne[1] < 1) { err = "the nemotron_omni tower's v.class_embd is missing or not [width, registers]"; return false; }
+    g.registers = (int) cls->ne[1];
+    for (const char* n : {"v.pre_ln.weight", "v.post_ln.weight"})
+        if (gg.tensor(n)) { err = std::string("a nemotron_omni tower with ") + n + ", which this tower does not read"; return false; }
+    auto vec = [&](const std::string& n, int64_t len) { return shape_is(gg, n, {len}, err); };
+    for (int il = 0; il < g.layers; ++il) {
+        for (const char* n : {"ln1", "ln2"})
+            if (!vec(blk(il, n, "weight"), W) || !vec(blk(il, n, "bias"), W)) return false;
+        for (const char* n : {"attn_q", "attn_k", "attn_v", "attn_out"})
+            if (!shape_is(gg, blk(il, n, "weight"), {W, W}, err) || !vec(blk(il, n, "bias"), W)) return false;
+        if (!shape_is(gg, blk(il, "ffn_up", "weight"), {W, F}, err) || !vec(blk(il, "ffn_up", "bias"), F) ||
+            !shape_is(gg, blk(il, "ffn_down", "weight"), {F, W}, err) || !vec(blk(il, "ffn_down", "bias"), W))
+            return false;
+        if (gg.tensor(blk(il, "ffn_gate", "weight")) || gg.tensor(blk(il, "ls1", "weight"))) {
+            err = "a nemotron_omni layer with a gated MLP or layer scales, which this tower does not read";
+            return false;
+        }
+    }
+    g.merger_in = (int) (W * g.merge * g.merge);
+    if (!vec("mm.model.mlp.0.weight", g.merger_in)) return false;
+    const GgufTensorInfo* m1 = gg.tensor("mm.model.mlp.1.weight");
+    if (!m1 || m1->ne.size() != 2 || m1->ne[0] != g.merger_in) { err = "the nemotron_omni tower's mm.model.mlp.1.weight is missing or not [width * merge^2, hidden]"; return false; }
+    g.merger_hidden = (int) m1->ne[1];
+    if (!shape_is(gg, "mm.model.mlp.3.weight", {g.merger_hidden, g.out_dim}, err)) return false;
+    return true;
+}
+
 }  // namespace
 
 bool vit_geometry_from_gguf(const Gguf& gg, VitGeometry& g, std::string& err) {
@@ -222,6 +279,7 @@ bool vit_geometry_from_gguf(const Gguf& gg, VitGeometry& g, std::string& err) {
     if (g.projector == "gemma4v") return gemma4_from_gguf(gg, g, err);
     if (g.minicpmv()) return minicpmv47_from_gguf(gg, g, err);
     if (g.inkling()) return inkling2v_from_gguf(gg, g, err);
+    if (g.omni()) return nemotron_omni_from_gguf(gg, g, err);
 
     // the layer layout, from which tensors exist
     g.fused_qkv = gg.tensor(blk(0, "attn_qkv", "weight")) != nullptr;
@@ -287,6 +345,10 @@ bool vit_geometry_supported(const VitGeometry& g, std::string& why) {
     if (g.inkling()) {
         if (g.head_dim % 4 != 0) { why = "a head size that is not a multiple of 4 (the 2D rotary turns pairs in each half of a head)"; return false; }
         if (g.merge < 1 || g.pos_grid < 1) { why = "no merge size or position table"; return false; }
+        return true;
+    }
+    if (g.omni()) {
+        if (g.merge < 1 || g.pos_grid < 1 || g.registers < 1) { why = "no merge size, position table or register rows"; return false; }
         return true;
     }
     if (g.projector != "qwen3vl_merger") { why = "projector type " + g.projector + " is not one of this tower's families"; return false; }

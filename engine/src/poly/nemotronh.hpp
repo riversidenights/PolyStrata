@@ -34,6 +34,9 @@ namespace strata::poly {
 
 class NemotronH final : public Engine {
 public:
+    /// Pictures: strata-vision's rows (its nemotron_omni tower) stand where the server put <image> between <img> and </img>.
+    /// The rows are read as a token's would be (no position: no layer turns anything by it).
+    bool sees() const override { return true; }
     size_t card_row_bytes() const override;
     void save_card_rows(int64_t first, int64_t n, uint8_t* dst) override;
     void load_card_rows(const uint8_t* src, int64_t from, int64_t count, int64_t first, int64_t n) override;

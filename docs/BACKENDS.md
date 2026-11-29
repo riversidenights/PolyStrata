@@ -24,7 +24,7 @@ a second machine, a Windows laptop whose card has 8 GB.
 | LFM2.5-24B-A2B | `lfm2moe` | `strata-poly` | Unsloth UD-Q4_K_XL, UD-Q3_K_XL, UD-Q6_K_XL and Q8_0, Liquid AI QAD-Q4_0, 10.9 to 25.5 GB | repeats only: there is no draft model |
 | Flint 40B-A2.5B | `flint` | `strata-poly` | Unsloth UD-Q4_K_XL, UD-Q3_K_XL, UD-Q6_K_XL and Q8_0, 18.5 to 42.3 GB | repeats only: there is no draft model |
 | Kolibri 1 | `kolibri1` | `strata-poly` | Hob-forge Q4_K_M, Q2_K and Q3_K_M, 28.6 to 47.5 GB | repeats only: there is no draft model |
-| Nemotron 3.5 Bolt 74B-A9B (not run yet) | `nemotron_h_moe` | `strata-poly` | NVIDIA's IQ2_XXS, 22.0 GB; the experts that do not fit the card on the CPU ([nemotron.md](models/nemotron.md)) | none: its LiLiCorr drafter is not read |
+| Nemotron 3.5 Bolt 74B-A9B (not run yet) | `nemotron_h_moe` | `strata-poly` | NVIDIA's IQ2_XXS, 22.0 GB; the experts that do not fit the card on the CPU ([nemotron.md](models/nemotron.md)) | none: its LiLiCorr drafter is not read; pictures on the CPU |
 | Clover-35B-A3B-Preview | `clover_moe` | `strata-poly` | maternion Q3_K_M and Q4_K_M, IsValorum APEX-I-NanoPlus, 12.6 to 21.2 GB | repeats only: its own block guesses are off ([below](#clover-35b-a3b-preview)) |
 | Inkling 2 Mini (experimental) | `inkling2_loop` | `strata-poly` | Unsloth UD-Q4_K_XL, UD-Q3_K_XL and UD-Q2_K_XL, 9.1 to 17.6 GB | none: it answers one token at a time ([below](#inkling-2-mini-one-card)) |
 

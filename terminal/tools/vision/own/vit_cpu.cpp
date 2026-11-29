@@ -84,6 +84,8 @@ struct VitCpu::Impl {
     Mat ds_up, ds_down, mm_up, mm_down;
     std::vector<InkLayer> ilayers;            // inkling2v
     std::vector<float> cls, pre_w, pre_b;     // inkling2v: the CLS row (its embedding plus its position) and the first norm
+    std::vector<InkLayer> olayers;            // nemotron_omni (no layer scales: ls1 / ls2 stay empty)
+    std::vector<float> regs, omni_norm;       // nemotron_omni: the register rows, and the merged rows' RMS norm (mm.model.mlp.0)
     std::unique_ptr<Team> team;
     int team_threads = 0;
 
@@ -224,6 +226,8 @@ struct VitCpu::Impl {
     bool encode_minicpmv(const PreparedImage& img, std::vector<float>& rows, int& nx, int& ny, std::string& err);
     bool load_inkling(const Gguf& gg, std::string& err);
     bool encode_inkling(const PreparedImage& img, std::vector<float>& rows, int& nx, int& ny, std::string& err);
+    bool load_omni(const Gguf& gg, std::string& err);
+    bool encode_omni(const PreparedImage& img, std::vector<float>& rows, int& nx, int& ny, std::string& err);
 };
 
 VitCpu::VitCpu() : impl_(new Impl()) {}
@@ -240,6 +244,7 @@ bool VitCpu::load(const Gguf& gg, const VitGeometry& g, std::string& err) {
     if (g.projector == "gemma4v") return m.load_gemma4(gg, err);
     if (g.minicpmv()) return m.load_minicpmv(gg, err);
     if (g.inkling()) return m.load_inkling(gg, err);
+    if (g.omni()) return m.load_omni(gg, err);
     // the patch embedding: the two temporal taps summed (a still picture is fed to both), kept float32 (a small matrix)
     {
         const GgufTensorInfo* t0 = gg.tensor("v.patch_embd.weight");
@@ -289,11 +294,12 @@ int vit_cpu_round_kind(int weight_kind, const char* env) {
 bool VitCpu::encode(const PreparedImage& img, int threads, std::vector<float>& rows, int& nx, int& ny, std::string& err) {
     Impl& m = *impl_;
     const VitGeometry& g = m.g;
-    if (g.projector == "gemma4v" || g.minicpmv() || g.inkling()) {
-        if (m.glayers.empty() && m.mlayers.empty() && m.ilayers.empty()) { err = "the tower is not loaded"; return false; }
+    if (g.projector == "gemma4v" || g.minicpmv() || g.inkling() || g.omni()) {
+        if (m.glayers.empty() && m.mlayers.empty() && m.ilayers.empty() && m.olayers.empty()) { err = "the tower is not loaded"; return false; }
         const int nth = threads > 0 ? threads : (int) std::max(1u, std::min(16u, std::thread::hardware_concurrency() / 2));
         if (!m.team || m.team_threads != nth) { m.team.reset(new Team(nth)); m.team_threads = nth; }
         if (g.inkling()) return m.encode_inkling(img, rows, nx, ny, err);
+        if (g.omni()) return m.encode_omni(img, rows, nx, ny, err);
         return g.minicpmv() ? m.encode_minicpmv(img, rows, nx, ny, err) : m.encode_gemma4(img, rows, nx, ny, err);
     }
     if (m.layers.empty()) { err = "the tower is not loaded"; return false; }
@@ -1095,6 +1101,180 @@ bool VitCpu::Impl::encode_inkling(const PreparedImage& img, std::vector<float>& 
         linear(mm0, merged.data() + (size_t) r0 * Kin, (size_t) Kin, rn, m1.data(), (size_t) Hid, 0, g.mm_bias ? mm0_b.data() : nullptr, false, scratch);
         rows_par(rn, [&](int i) { gelu_erf_rows(&m1[(size_t) i * Hid], (size_t) Hid, 1, Hid); });
         linear(mm2, m1.data(), (size_t) Hid, rn, rows.data() + (size_t) r0 * O, (size_t) O, 0, g.mm_bias ? mm2_b.data() : nullptr, false, scratch);
+    }
+    nx = ox;
+    ny = oy;
+    return true;
+}
+
+bool VitCpu::Impl::load_omni(const Gguf& gg, std::string& err) {
+    {   // the patch embedding, float32 (a small matrix), no bias; v.patch_embd.weight.1 is the video path's and is not read
+        const GgufTensorInfo* t = gg.tensor("v.patch_embd.weight");
+        if (!t) { err = "the mmproj file lacks v.patch_embd.weight"; return false; }
+        patch_w.kind = 0;
+        patch_w.rows = g.width;
+        patch_w.cols = 3 * g.patch * g.patch;
+        patch_w.f32.resize((size_t) t->nelem());
+        if (!gg.read_f32(*t, patch_w.f32.data(), err)) return false;
+    }
+    if (!read_f(gg, "v.position_embd.weight", pos, err) || !read_f(gg, "v.class_embd", regs, err) ||
+        !read_f(gg, "mm.model.mlp.0.weight", omni_norm, err) || !read_m(gg, "mm.model.mlp.1.weight", mm0, err) ||
+        !read_m(gg, "mm.model.mlp.3.weight", mm2, err))
+        return false;
+    olayers.assign((size_t) g.layers, InkLayer{});
+    for (int il = 0; il < g.layers; ++il) {
+        InkLayer& L = olayers[(size_t) il];
+        const std::string p = "v.blk." + std::to_string(il) + ".";
+        if (!read_f(gg, p + "ln1.weight", L.ln1_w, err) || !read_f(gg, p + "ln1.bias", L.ln1_b, err) ||
+            !read_f(gg, p + "ln2.weight", L.ln2_w, err) || !read_f(gg, p + "ln2.bias", L.ln2_b, err) ||
+            !read_m(gg, p + "attn_q.weight", L.q, err) || !read_f(gg, p + "attn_q.bias", L.q_b, err) ||
+            !read_m(gg, p + "attn_k.weight", L.k, err) || !read_f(gg, p + "attn_k.bias", L.k_b, err) ||
+            !read_m(gg, p + "attn_v.weight", L.v, err) || !read_f(gg, p + "attn_v.bias", L.v_b, err) ||
+            !read_m(gg, p + "attn_out.weight", L.o, err) || !read_f(gg, p + "attn_out.bias", L.o_b, err) ||
+            !read_m(gg, p + "ffn_up.weight", L.up, err) || !read_f(gg, p + "ffn_up.bias", L.up_b, err) ||
+            !read_m(gg, p + "ffn_down.weight", L.down, err) || !read_f(gg, p + "ffn_down.bias", L.down_b, err))
+            return false;
+    }
+    return true;
+}
+
+// The C-RADIO tower of Nemotron Omni and Nemotron 3.5 Bolt, llama.cpp's mtmd_graph_nemotron_omni (84250b8) step for step, for a still picture.
+// Patches in reading order, each with the position table resized to pw x ph as ggml_interpolate's bilinear does it (as Inkling's); the register
+// rows in front (rows 0 .. R - 1, no position); then per layer LayerNorm, q / k / v with biases, attention over every row scaled by 1 / sqrt(head),
+// o, the residual; LayerNorm, up, the erf GELU, down, the residual.  The registers are dropped, each 2x2 square of patches is one row of four (left
+// top, right top, left bottom, right bottom, build_patch_merge_permute's order), RMS-normed (eps 1e-5) with mm.model.mlp.0, and mm.model.mlp.1,
+// the squared ReLU and mm.model.mlp.3 make the output rows, in reading order of the merged grid.
+bool VitCpu::Impl::encode_omni(const PreparedImage& img, std::vector<float>& rows, int& nx, int& ny, std::string& err) {
+    const int P = g.patch, D = g.width, H = g.heads, HD = g.head_dim, F = g.ffn, G = g.pos_grid, K = g.merge, RG = g.registers;
+    if (HD > 128 || HD % 4 != 0) { err = "this head size is not handled by the CPU tower"; return false; }
+    if (img.w <= 0 || img.h <= 0 || img.w % (P * K) != 0 || img.h % (P * K) != 0) { err = "the picture size is not a multiple of patch * merge"; return false; }
+    const int pw = img.w / P, ph = img.h / P, N = pw * ph, N1 = N + RG;
+    const CpuOps& o = *ops;
+    const int nth = team->size();
+    std::vector<std::vector<float>> scratch((size_t) nth, std::vector<float>((size_t) kKC * 2 * o.NR));
+    const int R = std::min(N1, kRowsChunk);
+
+    // the position table at the picture's grid (ggml_interpolate, GGML_SCALE_MODE_BILINEAR), as encode_inkling() makes it
+    std::vector<float> pt;
+    const float* posg = pos.data();
+    if (pw != G || ph != G) {
+        pt.resize((size_t) N * D);
+        const float sf0 = (float) pw / G, sf1 = (float) ph / G;
+        rows_par(N, [&](int t) {
+            const int i0 = t % pw, i1 = t / pw;
+            const float y = ((float) i1 + 0.5f) / sf1 - 0.5f, x = ((float) i0 + 0.5f) / sf0 - 0.5f;
+            int y0 = (int) std::floor(y), x0 = (int) std::floor(x), y1 = y0 + 1, x1 = x0 + 1;
+            y0 = std::max(0, std::min(y0, G - 1));
+            y1 = std::max(0, std::min(y1, G - 1));
+            x0 = std::max(0, std::min(x0, G - 1));
+            x1 = std::max(0, std::min(x1, G - 1));
+            const float dy = std::max(0.0f, std::min(y - (float) y0, 1.0f)), dx = std::max(0.0f, std::min(x - (float) x0, 1.0f));
+            const float* a = &pos[((size_t) y0 * G + x0) * D];
+            const float* b = &pos[((size_t) y0 * G + x1) * D];
+            const float* c = &pos[((size_t) y1 * G + x0) * D];
+            const float* d = &pos[((size_t) y1 * G + x1) * D];
+            float* dst = &pt[(size_t) t * D];
+            for (int e = 0; e < D; ++e) dst[e] = a[e] * (1 - dx) * (1 - dy) + b[e] * dx * (1 - dy) + c[e] * (1 - dx) * dy + d[e] * dx * dy;
+        });
+        posg = pt.data();
+    }
+
+    // the registers (rows 0 .. RG - 1) and the patches (rows RG ..), each patch with its position
+    const int K0 = 3 * P * P;
+    std::vector<float> x((size_t) N1 * D);
+    std::memcpy(x.data(), regs.data(), sizeof(float) * (size_t) RG * D);
+    {
+        const int RP = std::min(N, kRowsChunk);
+        std::vector<float> A((size_t) RP * K0);
+        const size_t plane = (size_t) img.w * img.h;
+        for (int r0 = 0; r0 < N; r0 += RP) {
+            const int rn = std::min(RP, N - r0);
+            rows_par(rn, [&](int i) {
+                const int t = r0 + i, py = t / pw, px = t % pw;
+                float* a = &A[(size_t) i * K0];
+                for (int c = 0; c < 3; ++c)
+                    for (int ky = 0; ky < P; ++ky)
+                        std::memcpy(a + (size_t) c * P * P + (size_t) ky * P, &img.chw[c * plane + (size_t) (py * P + ky) * img.w + (size_t) px * P],
+                                    (size_t) P * sizeof(float));
+            });
+            linear(patch_w, A.data(), (size_t) K0, rn, x.data() + (size_t) (RG + r0) * D, (size_t) D, 0, nullptr, false, scratch);
+        }
+        rows_par(N, [&](int t) {
+            float* r = &x[(size_t) (RG + t) * D];
+            const float* p = posg + (size_t) t * D;
+            for (int d = 0; d < D; ++d) r[d] += p[d];
+        });
+    }
+    const float kq_scale = 1.0f / std::sqrt((float) HD);
+
+    const size_t slack = 256, D3 = (size_t) 3 * D;
+    std::vector<float> qkv((size_t) N1 * D3 + slack, 0.0f), ctx((size_t) N1 * D), hbuf((size_t) R * D), tmp((size_t) R * D), up((size_t) R * F);
+    const int Np = (N1 + 63) / 64 * 64;
+    std::vector<float> KT((size_t) H * HD * Np, 0.0f), VP((size_t) H * N1 * HD + slack, 0.0f);
+    const int OD = (HD + 15) / 16 * 16, QB = kQBDefault;
+    std::vector<std::vector<float>> sscr((size_t) nth, std::vector<float>((size_t) QB * kTK + (size_t) QB * OD + 2 * QB));
+    const float eps = g.eps;
+    for (const InkLayer& L : olayers) {
+        for (int r0 = 0; r0 < N1; r0 += R) {
+            const int rn = std::min(R, N1 - r0);
+            rows_par(rn, [&](int i) { o.layernorm(&x[(size_t) (r0 + i) * D], &hbuf[(size_t) i * D], D, L.ln1_w.data(), L.ln1_b.data(), eps); });
+            float* dst = qkv.data() + (size_t) r0 * D3;
+            linear(L.q, hbuf.data(), (size_t) D, rn, dst, D3, 0, L.q_b.data(), false, scratch);
+            linear(L.k, hbuf.data(), (size_t) D, rn, dst + D, D3, 0, L.k_b.data(), false, scratch);
+            linear(L.v, hbuf.data(), (size_t) D, rn, dst + 2 * D, D3, 0, L.v_b.data(), false, scratch);
+        }
+        rows_par(N1, [&](int t) {
+            float* row = qkv.data() + (size_t) t * D3;
+            for (int i = 0; i < D; ++i) row[i] *= kq_scale;
+        });
+        attention(qkv.data(), N1, ctx.data(), KT, VP, sscr);
+        for (int r0 = 0; r0 < N1; r0 += R) {      // x += o(ctx); x += down(gelu_erf(up(LN2 x)))
+            const int rn = std::min(R, N1 - r0);
+            linear(L.o, ctx.data() + (size_t) r0 * D, (size_t) D, rn, tmp.data(), (size_t) D, 0, L.o_b.data(), false, scratch);
+            rows_par(rn, [&](int i) {
+                const float* t = &tmp[(size_t) i * D];
+                float* xr = &x[(size_t) (r0 + i) * D];
+                for (int d = 0; d < D; ++d) xr[d] += t[d];
+                o.layernorm(xr, &hbuf[(size_t) i * D], D, L.ln2_w.data(), L.ln2_b.data(), eps);
+            });
+            linear(L.up, hbuf.data(), (size_t) D, rn, up.data(), (size_t) F, 0, L.up_b.data(), false, scratch);
+            rows_par(rn, [&](int i) { gelu_erf_rows(&up[(size_t) i * F], (size_t) F, 1, F); });
+            linear(L.down, up.data(), (size_t) F, rn, tmp.data(), (size_t) D, 0, L.down_b.data(), false, scratch);
+            rows_par(rn, [&](int i) {
+                const float* t = &tmp[(size_t) i * D];
+                float* xr = &x[(size_t) (r0 + i) * D];
+                for (int d = 0; d < D; ++d) xr[d] += t[d];
+            });
+        }
+    }
+
+    // the merge, then the norm and the MLP: merged row (bx, by) is the patches (2 bx, 2 by), (2 bx + 1, 2 by), (2 bx, 2 by + 1), (2 bx + 1, 2 by + 1)
+    const int ox = pw / K, oy = ph / K, M = ox * oy, Kin = g.merger_in, Hid = g.merger_hidden, O = g.out_dim;
+    std::vector<float> merged((size_t) M * Kin);
+    rows_par(M, [&](int t) {
+        const int bx = t % ox, by = t / ox;
+        std::vector<float> row((size_t) Kin);
+        for (int ky = 0; ky < K; ++ky)
+            for (int kx = 0; kx < K; ++kx) {
+                const int p = (by * K + ky) * pw + (bx * K + kx);
+                std::memcpy(row.data() + (size_t) (ky * K + kx) * D, &x[(size_t) (RG + p) * D], sizeof(float) * (size_t) D);
+            }
+        rms_row(row.data(), &merged[(size_t) t * Kin], Kin, omni_norm.data(), 1e-5f);
+    });
+    rows.assign((size_t) M * O, 0.0f);
+    const int RM = std::max(1, std::min(M, kRowsChunk / 4));
+    std::vector<float> m1((size_t) RM * Hid);
+    for (int r0 = 0; r0 < M; r0 += RM) {
+        const int rn = std::min(RM, M - r0);
+        linear(mm0, merged.data() + (size_t) r0 * Kin, (size_t) Kin, rn, m1.data(), (size_t) Hid, 0, nullptr, false, scratch);
+        rows_par(rn, [&](int i) {   // FFN_RELU_SQR
+            float* h = &m1[(size_t) i * Hid];
+            for (int e = 0; e < Hid; ++e) {
+                const float v = std::max(h[e], 0.0f);
+                h[e] = v * v;
+            }
+        });
+        linear(mm2, m1.data(), (size_t) Hid, rn, rows.data() + (size_t) r0 * O, (size_t) O, 0, nullptr, false, scratch);
     }
     nx = ox;
     ny = oy;
