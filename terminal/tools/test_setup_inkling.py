@@ -7,6 +7,7 @@ and one request at a time.  Mocked like tools/test_setup_glm.py, whose harness t
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -17,9 +18,23 @@ import setup  # noqa: E402
 from tools import test_setup_glm as glm_tests  # noqa: E402
 
 FAM = setup.FAMILIES["inkling"]
-SIZES = [("UD-Q4_K_XL", 17629760736), ("UD-Q3_K_XL", 13631779296), ("UD-Q2_K_XL", 9138716608)]
+# ISTA-DASLab's GSQ-RCO sizes first (the installer's default), then Unsloth's
+GSQ = [("GSQ-RCO-IQ3_S", 11425259648), ("GSQ-RCO-Q2_K_XL", 9792516224), ("GSQ-RCO-IQ3_XXS", 10608205952),
+       ("GSQ-RCO-IQ2_S", 8975863424)]
+UD = [("UD-Q4_K_XL", 17629760736), ("UD-Q3_K_XL", 13631779296), ("UD-Q2_K_XL", 9138716608)]
+SIZES = GSQ + UD
+LOW_EFFORT = ("GSQ-RCO-Q2_K_XL", "GSQ-RCO-IQ2_S", "UD-Q2_K_XL")
 DSPARK = "dspark-Inkling-2-Mini-Q8_0.gguf"
 DSPARK_PIN = (402278560, "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773")
+# ISTA-DASLab's DSpark drafter: the same name, llama.cpp's layout of the same drafter (engine/src/poly/ds_layout.hpp)
+GSQ_DSPARK_PIN = (404128576, "7cca0010feae71c25c8530b202e05fd9d1eae09f635ae4f5f31b9f20470e8c48")
+
+
+def draft_of(size):
+    """The size's draft model: its folder on the Hub and its pin."""
+    d = FAM["models"][size]
+    gsq = size.startswith("GSQ-RCO-")
+    return (d["hf"] if gsq else FAM["draft_hf"]), (GSQ_DSPARK_PIN if gsq else DSPARK_PIN)
 
 
 class Pins(unittest.TestCase):
@@ -31,6 +46,16 @@ class Pins(unittest.TestCase):
         self.assertRegex(FAM["draft_hf"], r"^https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/[0-9a-f]{40}/$")
         self.assertEqual(FAM["draft_hf"], FAM["mmproj_hf"])
         self.assertEqual(setup.ms_file(FAM["draft_hf"] + DSPARK), ("unsloth/Inkling-2-Mini-GGUF", DSPARK))
+        # the GSQ-RCO sizes: ISTA-DASLab's repository root, no _file suffix, its own drafter (pinned for these
+        # sizes: Unsloth's name, other bytes) and the family's image encoder
+        for size, _n in GSQ:
+            d = FAM["models"][size]
+            self.assertRegex(d["hf"], r"^https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF/resolve/"
+                                      r"[0-9a-f]{40}/$")
+            self.assertEqual(d["remote_suffix"], "")
+            self.assertNotIn("draft_hf", d)
+            self.assertEqual(d["sha256"], {DSPARK: GSQ_DSPARK_PIN})
+            self.assertNotIn("mmproj_hf", d)
         self.assertEqual(list(FAM["sha256"]), [f"Inkling-2-Mini-{m}.gguf" for m, _ in SIZES] + [DSPARK, FAM["mmproj"]])
         self.assertEqual(FAM["sha256"][DSPARK], DSPARK_PIN)
         for size, n in SIZES:
@@ -40,7 +65,7 @@ class Pins(unittest.TestCase):
             self.assertEqual(d["draft_model"], DSPARK)
             self.assertEqual(FAM["sha256"][file][0], n)
             self.assertRegex(FAM["sha256"][file][1], r"^[0-9a-f]{64}$")
-            self.assertAlmostEqual((n + DSPARK_PIN[0]) / 1e9, d["download_gb"], delta=0.05)
+            self.assertAlmostEqual((n + draft_of(size)[1][0]) / 1e9, d["download_gb"], delta=0.05)
             self.assertLess(d["arena_gb"], d["download_gb"])
             self.assertEqual(d["ram_gb"], round(setup.poly_ram_need(d, 8.0)), size)
 
@@ -128,8 +153,11 @@ class Main(unittest.TestCase):
                 self.assertEqual(code, 0, out)
                 cfg = json.loads((self.t / f"strata-inkling-{size.lower()}.json").read_text())
                 file = f"Inkling-2-Mini-{size}.gguf"
-                self.assertEqual(self.downloads, [FAM["hf"] + file + "_file", FAM["draft_hf"] + DSPARK])
-                self.assertEqual(self.verified, [(file, *FAM["sha256"][file]), (DSPARK, *DSPARK_PIN)])
+                d = FAM["models"][size]
+                hub, pin = draft_of(size)
+                self.assertEqual(self.downloads, [d.get("hf", FAM["hf"]) + file + d.get("remote_suffix", "_file"),
+                                                  hub + DSPARK])
+                self.assertEqual(self.verified, [(file, *FAM["sha256"][file]), (DSPARK, *pin)])
                 args = cfg["args"]
                 self.assertEqual(Path(args[args.index("--model") + 1]), self.t / "models" / f"inkling-{size}" / file)
                 self.assertEqual(Path(args[args.index("--draft-model") + 1]),
@@ -140,7 +168,7 @@ class Main(unittest.TestCase):
                     self.assertNotIn(flag, args)
                 self.assertNotIn("parallel", cfg)                                 # opt-in: written when asked
                 self.assertNotIn("vision", cfg)
-                self.assertEqual(cfg.get("reasoning_effort"), "low" if size == "UD-Q2_K_XL" else 0.4)
+                self.assertEqual(cfg.get("reasoning_effort"), "low" if size in LOW_EFFORT else 0.4)
                 self.assertIn("--parallel 2 to 4", out)                           # offered, as for the other families
         # Re-running setup keeps a user-customized reasoning_effort in the existing config
         cfg_path = self.t / "strata-inkling-ud-q3_k_xl.json"
@@ -167,6 +195,50 @@ class Main(unittest.TestCase):
         self.assertEqual(args.count("--tail-skip"), 1)
         self.assertIn("holds part of", out)
         self.assertNotIn("small_card", json.loads((self.t / "strata-inkling-ud-q3_k_xl.json").read_text()))
+
+    def test_gsq_rco_on_a_card_that_holds_part_of_the_experts_keeps_its_attention(self):
+        # GSQ-RCO's attention is RCO's mix of IQ4_XS to Q8_0: no --attn-requant, the other two small-card flags
+        self.downloads = []
+        code, out, _ = self.main(family="inkling", model="GSQ-RCO-IQ3_S", ram=32.0, vram=8188 / 1024)
+        self.assertEqual(code, 0, out)
+        args = json.loads((self.t / "strata-inkling-gsq-rco-iq3_s.json").read_text())["args"]
+        self.assertNotIn("--attn-requant", args)
+        self.assertIn("--loop-bf16", args)
+        self.assertEqual(args[args.index("--tail-skip") + 1], "4")
+        self.assertEqual(args.count("--tail-skip"), 1)
+        self.assertNotIn("--draft-model", args)
+        self.assertEqual(self.downloads, [FAM["models"]["GSQ-RCO-IQ3_S"]["hf"] + "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"])
+        self.assertIn("--loop-bf16 --tail-skip 4 (fewer bytes", out)
+
+    def test_unsloth_s_draft_beside_a_gsq_rco_size_is_replaced_by_its_own(self):
+        # a GSQ-RCO size set up when it took Unsloth's drafter: the finished file of the other build is downloaded again
+        folder = self.t / "models" / "inkling-GSQ-RCO-IQ3_S"
+        folder.mkdir(parents=True)
+        (folder / DSPARK).write_bytes(b"")
+        os.truncate(folder / DSPARK, DSPARK_PIN[0])                         # Unsloth's, by its size
+        setup.mark(folder / DSPARK)
+        self.downloads, self.verified = [], []
+        code, out, cfg = self.main(family="inkling", model="GSQ-RCO-IQ3_S", ram=64.0, vram=32607 / 1024)
+        self.assertEqual(code, 0, out)
+        self.assertIn("another build of the draft model", out)
+        self.assertIn(FAM["models"]["GSQ-RCO-IQ3_S"]["hf"] + DSPARK, self.downloads)
+        self.assertIn((DSPARK, *GSQ_DSPARK_PIN), self.verified)
+        self.assertIn("--draft-model", cfg["args"])
+        # the size's own file (its pinned size; the mocked download writes none) is kept on the next run
+        os.truncate(folder / DSPARK, GSQ_DSPARK_PIN[0])
+        self.downloads = []
+        code, out, cfg = self.main(family="inkling", model="GSQ-RCO-IQ3_S", ram=64.0, vram=32607 / 1024)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("another build", out)
+
+    def test_the_installer_takes_gsq_rco(self):
+        sizes = setup.family_models("inkling")
+        for ram, vram in ((16.0, 8.0), (32.0, 8.0), (64.0, 32.0), (128.0, 24.0)):
+            self.assertEqual(setup.poly_default(sizes, ram, vram), "GSQ-RCO-IQ3_S", (ram, vram))
+        self.assertEqual(setup.poly_default(sizes, 8.0, 6.0), "GSQ-RCO-IQ2_S")   # the least RAM
+        code, out, cfg = self.main(family="inkling", ram=32.0, vram=8188 / 1024)
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.t / "strata-inkling-gsq-rco-iq3_s.json").is_file(), out)
 
     CFG = "strata-inkling-ud-q3_k_xl.json"
     SMALL = ("--attn-requant", "--loop-bf16", "--tail-skip")

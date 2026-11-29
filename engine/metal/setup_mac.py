@@ -438,7 +438,8 @@ def setup_poly(a, info: dict, data: Path, elsewhere: list) -> int:
     # Mac ("mac_measured", largest first) gets the first of them that fits this Mac's memory.
     measured = fam.get("mac_measured") or ()
     fits = lambda m: sizes[m]["download_gb"] + OVERHEAD_GB <= info["ram_gb"] * GIB_GB   # noqa: E731
-    smallest = min(sizes, key=lambda m: sizes[m]["download_gb"])
+    # where some sizes were measured, the smallest of those (Inkling 2 Mini's GSQ-RCO files are smaller, not run on a Mac)
+    smallest = min([m for m in measured if m in sizes] or sizes, key=lambda m: sizes[m]["download_gb"])
     model = a.model or next((m for m in measured if m in sizes and fits(m)), smallest)
     if not a.model and not a.yes:
         names = list(sizes)
@@ -489,7 +490,14 @@ def setup_poly(a, info: dict, data: Path, elsewhere: list) -> int:
     if a.update:
         return 0
 
+    pins = {**fam["sha256"], **d.get("sha256", {})}   # a size's own pins first (Inkling 2's GSQ-RCO draft model)
+
     def asset(path: Path, url: str) -> Path:
+        if (path.is_file() and S.done(path) and not a.gguf_dir and path.name in d.get("sha256", {})
+                and path.name in fam["sha256"] and d["sha256"][path.name] != fam["sha256"][path.name]
+                and path.stat().st_size == fam["sha256"][path.name][0]):   # the family's build: the size's own instead
+            path.unlink()
+            path.with_name(path.name + ".done").unlink(missing_ok=True)
         if path.is_file() and (S.done(path) or S.whole_shard(path)):
             S.ok(f"using {path}")
         else:
@@ -497,7 +505,7 @@ def setup_poly(a, info: dict, data: Path, elsewhere: list) -> int:
                 S.fail(f"model downloads disabled; missing complete file: {path}")
             path.parent.mkdir(parents=True, exist_ok=True)
             S.download(url, path)
-        S.verify_sha256(path, *fam["sha256"][path.name])
+        S.verify_sha256(path, *pins[path.name])
         return path
 
     S.step(5, f"{fam['title']} {model}")
@@ -517,7 +525,7 @@ def setup_poly(a, info: dict, data: Path, elsewhere: list) -> int:
     use_draft = draft_on and not (a.family == "inkling" and eff_parallel >= 2)
     base = d.get("hf", fam["hf"]).format(q=model)
     for file in files:
-        asset(file, base + file.name + fam.get("remote_suffix", ""))
+        asset(file, base + file.name + d.get("remote_suffix", fam.get("remote_suffix", "")))
     S.check_shards(files)
     draft = None
     if use_draft and d.get("draft_model"):
