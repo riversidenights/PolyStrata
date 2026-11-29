@@ -161,12 +161,26 @@ GPT4O_PATTERN = (
     r"|\s+"
 )
 
+# The `pixtral` pre-tokenizer (Nemotron 3.5 Bolt's Tekken vocabulary), from the model's own tokenizer.json (Hugging
+# Face's tokenizers are the reference, with its ignore_merges): GPT-4o's cut of a word by its capitals, with no English
+# contractions and one digit at a time.  llama.cpp 3cf0325 gives the name LLAMA_VOCAB_PRE_TYPE_LLAMA3 instead, which
+# keeps "'s" apart and digits three at a time: not what the model was trained on.
+TEKKEN_PATTERN = (
+    r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+"
+    r"|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*"
+    r"|\p{N}"
+    r"| ?[^\s\p{L}\p{N}]+[\r\n/]*"
+    r"|\s*[\r\n]+"
+    r"|\s+(?!\S)"
+    r"|\s+"
+)
+
 PRE_PATTERNS = {"glm4": GLM4_PATTERN, "glm5": GLM4_PATTERN,   # every other name: QWEN35_PATTERN, as before
                 "gemma4": GEMMA4_PATTERN, "lfm2": GLM4_PATTERN, "kolibri1": QWEN2_PATTERN,
-                "qwen2": QWEN2_PATTERN, "inkling2": GPT4O_PATTERN}
+                "qwen2": QWEN2_PATTERN, "inkling2": GPT4O_PATTERN, "pixtral": TEKKEN_PATTERN}
 PRE_SEQUENCES = {"joyai-llm": DEEPSEEK3_SEQUENCE, "deepseek-v3": DEEPSEEK3_SEQUENCE, "flint": FLINT_SEQUENCE,
                  "laguna": LAGUNA_SEQUENCE}
-IGNORE_MERGES = ("glm4", "glm5", "lfm2", "inkling2")
+IGNORE_MERGES = ("glm4", "glm5", "lfm2", "inkling2", "pixtral")
 RAW = ("gemma4",)                      # vocabularies of UTF-8 pieces
 MODELS = {"gpt2": None, "gemma4": "gemma4"}   # tokenizer.ggml.model -> the pre-tokenizer it implies, if any
 

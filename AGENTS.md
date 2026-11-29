@@ -15,7 +15,7 @@ The repository has a folder for each part:
 - **`engine/`**: the C++/CUDA/HIP/SYCL/Metal engines. `strata` is the Strata project's engine for Qwen3.8-Flash-Next
   (`engine/src/`, `engine/include/`, `engine/metal/`, `engine/sycl/`); `strata-poly` (`engine/src/poly/`) is PolyStrata's
   own engine for GLM 5.3 Flash, DeepSeek V4 Flash, LFM2.5, Flint, Qwen3.6, Clover, Ornith 1.5, Gemma 4, Tiel Coder,
-  MiniCPM-V and Kolibri 1: [docs/BACKENDS.md](docs/BACKENDS.md), [docs/GLM.md](docs/GLM.md), [docs/ORNITH.md](docs/ORNITH.md),
+  MiniCPM-V and Kolibri 1, and Nemotron 3.5 Bolt (not run yet: [docs/models/nemotron.md](docs/models/nemotron.md)): [docs/BACKENDS.md](docs/BACKENDS.md), [docs/GLM.md](docs/GLM.md), [docs/ORNITH.md](docs/ORNITH.md),
   [docs/DEEPSEEK.md](docs/DEEPSEEK.md).
 - **`terminal/`**: setup (`terminal/setup.py`, started by `START-HERE.bat` / `setup.sh` at the top), the Python server
   with an OpenAI- and Anthropic-compatible API and a web page with the Monitor (`terminal/serve/`), `polystrata.py`, and the

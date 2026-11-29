@@ -24,6 +24,7 @@ a second machine, a Windows laptop whose card has 8 GB.
 | LFM2.5-24B-A2B | `lfm2moe` | `strata-poly` | Unsloth UD-Q4_K_XL, UD-Q3_K_XL, UD-Q6_K_XL and Q8_0, Liquid AI QAD-Q4_0, 10.9 to 25.5 GB | repeats only: there is no draft model |
 | Flint 40B-A2.5B | `flint` | `strata-poly` | Unsloth UD-Q4_K_XL, UD-Q3_K_XL, UD-Q6_K_XL and Q8_0, 18.5 to 42.3 GB | repeats only: there is no draft model |
 | Kolibri 1 | `kolibri1` | `strata-poly` | Hob-forge Q4_K_M, Q2_K and Q3_K_M, 28.6 to 47.5 GB | repeats only: there is no draft model |
+| Nemotron 3.5 Bolt 74B-A9B (not run yet) | `nemotron_h_moe` | `strata-poly` | NVIDIA's IQ2_XXS, 22.0 GB, the whole model on the card ([nemotron.md](models/nemotron.md)) | none: its LiLiCorr drafter is not read |
 | Clover-35B-A3B-Preview | `clover_moe` | `strata-poly` | maternion Q3_K_M and Q4_K_M, IsValorum APEX-I-NanoPlus, 12.6 to 21.2 GB | repeats only: its own block guesses are off ([below](#clover-35b-a3b-preview)) |
 | Inkling 2 Mini (experimental) | `inkling2_loop` | `strata-poly` | Unsloth UD-Q4_K_XL, UD-Q3_K_XL and UD-Q2_K_XL, 9.1 to 17.6 GB | none: it answers one token at a time ([below](#inkling-2-mini-one-card)) |
 
@@ -268,6 +269,7 @@ key, so a model the engine cannot run is listed as unavailable with the reason i
 | `deepseek4` | `DeepSeek4` |
 | `lfm2moe` | `Lfm2Moe` |
 | `kolibri1` | `Kolibri1` |
+| `nemotron_h_moe` | `NemotronH` (CUDA and HIP builds; not run yet) |
 | `clover_moe` | `Qwen35` |
 
 Within an architecture the shape comes from the file: layer counts, widths, head counts, expert counts, which
@@ -286,6 +288,7 @@ and, by the tokenizer's `pre` name, how the model writes its reasoning and its t
 | LFM2.5 | the prompt opens it, `</think>` ends it | `<\|tool_call_start\|>[NAME(K='V', ...), NAME2()]<\|tool_call_end\|>` |
 | Flint | `<think>` to `</think>`, opened by the model | as GLM's |
 | Kolibri 1 | the prompt opens it, `</think>` ends it | a JSON object in the wrapper: `{"name": NAME, "arguments": {...}}` |
+| Nemotron 3.5 Bolt | the prompt opens it, `</think>` ends it | as Qwen's: `<tool_call><function=NAME><parameter=P>...` |
 | Inkling 2 | a block of the reply, `<\|content_thinking\|>` to `<\|end_message\|>`, opened by the model | a block of the reply: `<\|message_model\|>NAME<\|content_invoke_tool_json\|>{"name": NAME, "args": {...}}` |
 
 Gemma 4's template thinks only when it is told to, reads a tool in OpenAI's shape and starts with the tokenizer's

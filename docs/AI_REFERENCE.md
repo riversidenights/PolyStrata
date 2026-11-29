@@ -39,6 +39,7 @@ The installer's `--family` names (`START-HERE.bat --help`). Each model's sizes, 
 | Tiel Coder 35B-A3B | `strata-poly` | `tiel` | [tiel.md](models/tiel.md) |
 | MiniCPM-V 4.7 35B-A3B | `strata-poly` | `minicpmv` | [minicpmv.md](models/minicpmv.md) |
 | Kolibri 1 | `strata-poly` | `kolibri` | [kolibri.md](models/kolibri.md) |
+| Nemotron 3.5 Bolt 74B-A9B (not run yet) | `strata-poly` | `nemotron` | [nemotron.md](models/nemotron.md) |
 | Ornith 1.5 122B (offered, not in the README's list) | `strata-poly` | `ornith122` | [ORNITH.md](ORNITH.md) |
 | Qwen3.6-35B-A3B on the Strata project's engine | `strata` | `qwen36-strata` | [QWEN36.md](QWEN36.md) |
 

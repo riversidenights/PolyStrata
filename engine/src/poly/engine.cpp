@@ -13,6 +13,7 @@
 #include "inkling2.hpp" // its kernels: inkling2.cu, and metal/src/poly/inkling.cpp on Metal
 #if !defined(STRATA_GPU_METAL)
 #include "laguna.hpp"   // CUDA and HIP: its YaRN turn and softplus gate have no Metal kernels yet
+#include "nemotronh.hpp"   // CUDA and HIP: its Mamba-2 kernels (nemotronh.cu) have no Metal ones
 #include "expert_card.hpp"
 #endif
 #include "mmq.hpp"
@@ -2007,9 +2008,18 @@ void Engine::load_shape() {
     const TensorInfo* te = gg_->find("token_embd.weight");
     n_vocab_ = vocab ? (int) vocab->u : te && te->shape.size() == 2 ? (int) te->shape[1] : 0;
     rms_eps_ = shape_f("attention.layer_norm_rms_epsilon");
+    // A file that gives these a value a layer (Nemotron-H Puzzle: nemotron_h_moe) has its largest here, which sizes
+    // the shared buffers; its architecture reads each layer's own.  A file with one value is read as before.
+    const auto most_of = [&](const char* key) {
+        const MetaValue* v = meta_in(*gg_, key);
+        if (!v || v->type != MetaType::ARRAY) return shape_i(key);
+        uint64_t most = 0;
+        for (const MetaValue& item : v->items) most = std::max(most, item.u);
+        return (int) most;
+    };
     n_expert_ = shape_i("expert_count");
-    n_used_ = shape_i("expert_used_count");
-    n_ff_exp_ = shape_i("expert_feed_forward_length");
+    n_used_ = most_of("expert_used_count");
+    n_ff_exp_ = most_of("expert_feed_forward_length");
     const MetaValue* shexp = meta_in(*gg_, "expert_shared_feed_forward_length");
     n_ff_shexp_ = shexp ? (int) shexp->u : n_ff_exp_;
 
@@ -2183,6 +2193,7 @@ std::unique_ptr<Engine> Engine::open(const Options& o) {
         if (inkling) return std::make_unique<Inkling2>();
 #if !defined(STRATA_GPU_METAL)
         if (name == "laguna") return std::make_unique<Laguna>();
+        if (name == "nemotron_h_moe") return std::make_unique<NemotronH>();
 #endif
         throw std::runtime_error(o.model + " is a '" + name + "' model, which this engine does not run");
     };

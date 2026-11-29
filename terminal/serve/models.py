@@ -34,6 +34,7 @@ BACKENDS = {
     "flint": "flint",
     "kolibri1": "kolibri1",
     "laguna": "laguna",
+    "nemotron_h_moe": "nemotron_h_moe",   # Nemotron 3.5 Bolt (nemotronh.cpp): experimental, every expert in VRAM
     "inkling2_loop": "inkling2_loop",
     "inkling2": "inkling2_loop",   # Unsloth's top-level files: the same engine (inkling2.cpp)
 }
